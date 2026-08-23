@@ -45,6 +45,9 @@
 //MemoryModulePP api interface
 #include "Loader.h"
 
+//one-call "what actually loaded and what did init decide"
+#include "Diagnostics.h"
+
 //MmInitialize/MmCleanup, and the first-use initialization guard
 #include "Initialize.h"
 

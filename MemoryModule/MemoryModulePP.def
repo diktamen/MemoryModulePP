@@ -13,5 +13,6 @@ LdrLoadDllMemoryExW
 LdrUnloadDllMemory
 LdrUnloadDllMemoryAndExitThread
 LdrQuerySystemMemoryModuleFeatures
+MmQueryDiagnostics
 
 MmpGlobalDataPtr

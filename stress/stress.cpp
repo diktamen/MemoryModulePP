@@ -134,6 +134,14 @@ int main(int argc, char** argv) {
     // regressed to initializing in DllMain would still pass every other check
     // here while silently losing the causality verification.
     //
+    //
+    // Before anything has initialized. This is the only moment at which "which
+    // DLL is this and where did it come from" can be read without initialization
+    // having already succeeded or failed -- which is exactly what you need when
+    // it is failing.
+    //
+    ReportDiagnostics(mm, "loaded");
+
     auto locatedFlag = (volatile LONG*)GetProcAddress(mm, "MmpModuleDatatableLockLocated");
     auto verifiedFlag = (volatile LONG*)GetProcAddress(mm, "MmpModuleDatatableLockVerified");
     bool eagerInDllMain = locatedFlag && *locatedFlag;
@@ -293,6 +301,13 @@ int main(int argc, char** argv) {
             printf("  features : (LdrQuerySystemMemoryModuleFeatures unavailable)\n");
         }
     }
+    printf("\n");
+
+    //
+    // And after. Every field that was going to change has changed by now, so a
+    // diff between the two blocks is what initialization actually did.
+    //
+    ReportDiagnostics(mm, "post-init");
     printf("\n");
 
     std::string detail;

@@ -145,6 +145,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo === building verver (two-version share/mismatch check) ===
+rem
+rem Loads two MemoryModulePP builds into one process and reports whether they
+rem shared the global-data section and whether their versions were compatible.
+rem Build a second DLL with a different MEMORY_MODULE_MINOR_VERSION to use it.
+rem
+cl /nologo /O2 /MT ^
+    /Fo"%OUT%\verver.obj" ^
+    "%~dp0verver.c" ^
+    /link /OUT:"%OUT%\verver.exe"
+if errorlevel 1 (
+    echo error: verver build failed.
+    exit /b 1
+)
+
 echo === building nativetls control ===
 rem
 rem Control for the TLS wrong-answer defect: loads the same payload with the

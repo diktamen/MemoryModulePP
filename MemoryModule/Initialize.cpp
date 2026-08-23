@@ -5,6 +5,14 @@
 
 PMMP_GLOBAL_DATA MmpGlobalDataPtr;
 
+//
+// The handle to the named section behind MmpGlobalDataPtr, held by whichever
+// instance created it. Holding it is what keeps the section name resolvable so
+// later instances in this process collide with it and share, rather than each
+// making a private copy. Released in CleanupLockHeld.
+//
+static HANDLE MmpGlobalDataSection = nullptr;
+
 #if MEMORY_MODULE_IS_PREVIEW(MEMORY_MODULE_MINOR_VERSION)
 #pragma message("WARNING: You are using a preview version of MemoryModulePP.")
 #endif
@@ -235,11 +243,24 @@ NTSTATUS MmpAllocateGlobalData() {
 		);
 
 		//
-		// Close the handle either way. The mapping keeps the section alive, so
-		// holding the handle past this point bought nothing and leaked it for the
-		// life of the process on the success path.
+		// Keep the handle on success. This is NOT a leak, and closing it was a
+		// mistake: the mapping keeps the section *object* alive, but a named
+		// kernel object's entry in the object namespace only lives as long as a
+		// handle to it does. Close it here and the name stops resolving, so the
+		// next MemoryModulePP instance in this process fails to collide, creates a
+		// section of its own, and ends up with a private copy of the global data
+		// instead of sharing -- two independent sets of loader state, and neither
+		// instance's version check ever runs.
 		//
-		NtClose(hSection);
+		// Verified with stress/verver.c, which loads two builds with different
+		// versions into one process: with the handle closed the second reports no
+		// reuse and initializes happily; with it held it reports the collision and
+		// the version mismatch, which is the point.
+		//
+		// MmpGlobalDataSection is released in CleanupLockHeld.
+		//
+		if (NT_SUCCESS(status)) MmpGlobalDataSection = hSection;
+		else NtClose(hSection);
 	}
 	else {
 		if (status == STATUS_OBJECT_NAME_COLLISION) {
@@ -287,14 +308,31 @@ NTSTATUS InitializeLockHeld() {
 		status = MmpAllocateGlobalData();
 		if (!NT_SUCCESS(status)) {
 			if (status == STATUS_ALREADY_INITIALIZED) {
+				//
+				// Another instance in this process created the shared section
+				// first. Record what it is before deciding anything: a version
+				// mismatch here is indistinguishable from a locator failure in
+				// every other diagnostic, and it is what a stale DLL earlier on
+				// the search path actually looks like.
+				//
+				// MmpGlobalDataPtr points at the *other* instance's data at this
+				// point, so this reads and never writes.
+				//
+				MmpInitFlags |= MM_DIAG_SECTION_REUSED;
+				MmpSharedVersionMajor = (LONG)MmpGlobalDataPtr->MajorVersion;
+				MmpSharedVersionMinor = (LONG)MmpGlobalDataPtr->MinorVersion;
+				MmpSharedRefCount = (LONG)MmpGlobalDataPtr->ReferenceCount;
+
 				if ((MmpGlobalDataPtr->MajorVersion != MEMORY_MODULE_MAJOR_VERSION) ||
 					MEMORY_MODULE_IS_PREVIEW(MmpGlobalDataPtr->MinorVersion) != MEMORY_MODULE_IS_PREVIEW(MEMORY_MODULE_MINOR_VERSION) ||
 					(MEMORY_MODULE_IS_PREVIEW(MEMORY_MODULE_MINOR_VERSION) ? MmpGlobalDataPtr->MinorVersion != MEMORY_MODULE_MINOR_VERSION :
 						MmpGlobalDataPtr->MinorVersion < MEMORY_MODULE_MINOR_VERSION)) {
+					MmpInitFlags |= MM_DIAG_VERSION_MISMATCH;
 					status = STATUS_NOT_SUPPORTED;
 				}
 				else {
 					++MmpGlobalDataPtr->ReferenceCount;
+					MmpSharedRefCount = (LONG)MmpGlobalDataPtr->ReferenceCount;
 					status = STATUS_SUCCESS;
 				}
 			}
@@ -442,6 +480,19 @@ NTSTATUS NTAPI MmInitialize() {
 	//
 	if (NT_SUCCESS(status)) MmpVerifyModuleDatatableLock();
 
+	//
+	// Record the outcome for MmQueryDiagnostics. This is the only place that sees
+	// the real status: callers routinely discard it, and a host reporting its own
+	// idea of what happened is how "MmInitialize returned 126" gets logged for a
+	// function that cannot return 126.
+	//
+	MmpInitStatus = (LONG)status;
+	if (NT_SUCCESS(status)) MmpInitFlags |= MM_DIAG_INITIALIZED;
+	if (MmpModuleDatatableLockLocated) MmpInitFlags |= MM_DIAG_LOCK_LOCATED;
+	if (MmpModuleDatatableLockVerified) MmpInitFlags |= MM_DIAG_LOCK_VERIFIED;
+	if (MmpTlsLocated) MmpInitFlags |= MM_DIAG_TLS_LOCATED;
+	if (MmpTlsRefused) MmpInitFlags |= MM_DIAG_TLS_REFUSED;
+
     return status;
 }
 
@@ -551,6 +602,15 @@ NTSTATUS CleanupLockHeld() {
 
 	NtUnmapViewOfSection(NtCurrentProcess(), MmpGlobalDataPtr->BaseAddress);
 	MmpGlobalDataPtr = nullptr;
+
+	//
+	// Last reference gone, so the name is no longer needed. Only the instance
+	// that created the section holds this.
+	//
+	if (MmpGlobalDataSection) {
+		NtClose(MmpGlobalDataSection);
+		MmpGlobalDataSection = nullptr;
+	}
 	return STATUS_SUCCESS;
 }
 

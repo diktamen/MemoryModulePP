@@ -45,6 +45,43 @@
 
 typedef NTSTATUS(NTAPI* PFN_LdrQueryFeatures)(PDWORD);
 
+//
+// Mirror of MM_DIAGNOSTICS from MemoryModule/Diagnostics.h. Duplicated rather
+// than included for the same reason the LOAD_FLAGS_* values are: the harness
+// builds against a shipped DLL without needing the source tree. Size is checked
+// at runtime, so a mismatch reports itself instead of corrupting the stack.
+//
+#define MM_DIAG_INITIALIZED         0x00000001
+#define MM_DIAG_SECTION_REUSED      0x00000002
+#define MM_DIAG_VERSION_MISMATCH    0x00000004
+#define MM_DIAG_LOCK_LOCATED        0x00000008
+#define MM_DIAG_LOCK_VERIFIED       0x00000010
+#define MM_DIAG_TLS_LOCATED         0x00000020
+#define MM_DIAG_TLS_REFUSED         0x00000040
+#define MM_DIAG_TLS_THUNK_BORROWED  0x00000080
+
+typedef struct _MM_DIAGNOSTICS {
+    ULONG Size, Flags;
+    LONG  InitStatus;
+    ULONG VersionMajor, VersionMinor;
+    ULONG SharedVersionMajor, SharedVersionMinor, SharedRefCount;
+    ULONG Features;
+    ULONG DatatableLockRva, DatatableLockAgreement, DatatableLockAcquires, LoaderLockFailures;
+    ULONG TlsHandleRva, TlsReleaseRva, TlsAgreement;
+    ULONG NtdllTimeDateStamp, NtdllSizeOfImage;
+    USHORT NtdllMachine, Reserved;
+    CHAR BuildStamp[32];
+    CHAR DllPath[520];
+} MM_DIAGNOSTICS;
+
+typedef NTSTATUS(NTAPI* PFN_MmQueryDiagnostics)(MM_DIAGNOSTICS*);
+
+//
+// Print everything the DLL will tell us about itself. Called before and after
+// initialization, because the interesting failures happen in between.
+//
+void ReportDiagnostics(HMODULE mm, const char* when);
+
 typedef HMODULE(WINAPI* PFN_LoadLibraryMemoryExW)(PVOID, size_t, LPCWSTR, LPCWSTR, DWORD);
 typedef BOOL(WINAPI* PFN_FreeLibraryMemory)(HMODULE);
 typedef int(*PFN_StressPing)(int);

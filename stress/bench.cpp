@@ -231,3 +231,64 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS* info) {
     fflush(stderr);
     return EXCEPTION_EXECUTE_HANDLER;
 }
+
+// ------------------------------------------------------------- diagnostics
+
+void ReportDiagnostics(HMODULE mm, const char* when) {
+    auto query = (PFN_MmQueryDiagnostics)GetProcAddress(mm, "MmQueryDiagnostics");
+    if (!query) {
+        printf("  diag %-7s: MmQueryDiagnostics not exported -- older DLL than this harness\n", when);
+        return;
+    }
+
+    MM_DIAGNOSTICS d{};
+    d.Size = sizeof(d);
+    NTSTATUS st = query(&d);
+    if (st < 0) {
+        printf("  diag %-7s: MmQueryDiagnostics failed 0x%08lX", when, (unsigned long)st);
+        // The callee overwrites Size with its own sizeof on a mismatch, which is
+        // the one case worth spelling out: it means the structs have diverged.
+        if (d.Size != sizeof(d))
+            printf(" (DLL struct is %lu bytes, harness has %zu)", (unsigned long)d.Size, sizeof(d));
+        printf("\n");
+        return;
+    }
+
+    printf("  diag %-7s: v%lu.%lu built %s\n", when,
+        (unsigned long)d.VersionMajor, (unsigned long)(d.VersionMinor & 0x7FFF), d.BuildStamp);
+    printf("  diag %-7s: %s\n", when, d.DllPath[0] ? d.DllPath : "(path unavailable)");
+    printf("  diag %-7s: initStatus=0x%08lX flags=0x%02lX%s%s%s%s%s%s\n", when,
+        (unsigned long)d.InitStatus, (unsigned long)d.Flags,
+        (d.Flags & MM_DIAG_INITIALIZED) ? " initialized" : " NOT-INITIALIZED",
+        (d.Flags & MM_DIAG_SECTION_REUSED) ? " section-reused" : "",
+        (d.Flags & MM_DIAG_VERSION_MISMATCH) ? " VERSION-MISMATCH" : "",
+        (d.Flags & MM_DIAG_LOCK_VERIFIED) ? " lock-verified" : "",
+        (d.Flags & MM_DIAG_TLS_LOCATED) ? " tls" : "",
+        (d.Flags & MM_DIAG_TLS_REFUSED) ? " TLS-REFUSED" : "");
+
+    //
+    // The stale-DLL case. A reused section is normal when several instances share
+    // a process; a reused section whose version differs is the thing that makes
+    // initialization fail with STATUS_NOT_SUPPORTED and explain nothing.
+    //
+    if (d.Flags & MM_DIAG_SECTION_REUSED) {
+        printf("  diag %-7s: shared section was already v%lu.%lu (refcount %lu), we are v%lu.%lu%s\n",
+            when,
+            (unsigned long)d.SharedVersionMajor, (unsigned long)(d.SharedVersionMinor & 0x7FFF),
+            (unsigned long)d.SharedRefCount,
+            (unsigned long)d.VersionMajor, (unsigned long)(d.VersionMinor & 0x7FFF),
+            (d.Flags & MM_DIAG_VERSION_MISMATCH)
+                ? "  <== INCOMPATIBLE: another build of MemoryModulePP is already loaded"
+                : "");
+    }
+
+    printf("  diag %-7s: ntdll stamp=0x%08lX size=0x%lX machine=0x%04X   features=0x%02lX\n", when,
+        (unsigned long)d.NtdllTimeDateStamp, (unsigned long)d.NtdllSizeOfImage,
+        d.NtdllMachine, (unsigned long)d.Features);
+    printf("  diag %-7s: lock ntdll+0x%lX agree=%lu acquires=%lu | tls +0x%lX/+0x%lX agree=%lu | loaderlock fails=%lu\n",
+        when,
+        (unsigned long)d.DatatableLockRva, (unsigned long)d.DatatableLockAgreement,
+        (unsigned long)d.DatatableLockAcquires,
+        (unsigned long)d.TlsHandleRva, (unsigned long)d.TlsReleaseRva,
+        (unsigned long)d.TlsAgreement, (unsigned long)d.LoaderLockFailures);
+}
