@@ -161,6 +161,8 @@ extern std::atomic<long long> g_unloads;
 extern std::atomic<long long> g_loadFailures;
 extern std::atomic<long long> g_unloadFailures;
 extern std::atomic<long long> g_pingFailures;
+extern std::atomic<long long> g_gmhHits;
+extern std::atomic<long long> g_gmhMisses;
 extern std::atomic<long long> g_noiseLoads;
 extern std::atomic<long long> g_integrityChecks;
 extern std::atomic<long long> g_integrityFailures;
@@ -202,3 +204,29 @@ void LoaderThread(int index, PVOID image, bool distinctNames, int iterations);
 // ntdll mutate the same lists we write, from another thread.
 //
 void NoiseThread(int index);
+
+// ------------------------------------------------------------------ unlucky.cpp
+//
+// Forced-contention mode; see the comment at the top of unlucky.cpp.
+//
+extern int   g_holdUs;
+extern int   g_stallMs;
+extern ULONG g_stallRvas[2];
+extern int   g_stallRvaCount;
+extern ULONG g_hashRva;
+extern int   g_nameNoise;
+extern bool  g_nameNoLoad;
+extern bool  g_nameCall;
+extern std::atomic<long long> g_blockedLoads;
+extern std::atomic<long long> g_maxLoadUs;
+extern std::atomic<long long> g_blockedNoise;
+extern std::atomic<long long> g_maxNoiseUs;
+
+bool UnluckySetup(HMODULE mm);
+void ArmStallBreakpoints();
+void NameNoiseThread(int index, int loaderThreads, const char* pingExport);
+bool CheckHashTable(std::string& detail);
+bool CheckNoLeftovers(std::string& detail);
+void PrintUnluckyResults();
+void UpdateMax(std::atomic<long long>& max, long long v);
+long long NowUs();

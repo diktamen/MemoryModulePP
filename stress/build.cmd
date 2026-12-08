@@ -123,7 +123,7 @@ rem here rather than a file name, which it needs when given more than one source
 rem
 cl /nologo /std:c++17 /O2 /MT /EHsc ^
     /Fo%OUT%\ /Fd"%OUT%\stress.pdb" ^
-    "%~dp0stress.cpp" "%~dp0workload.cpp" "%~dp0bench.cpp" ^
+    "%~dp0stress.cpp" "%~dp0workload.cpp" "%~dp0bench.cpp" "%~dp0unlucky.cpp" ^
     /link /OUT:"%OUT%\stress.exe"
 if errorlevel 1 (
     echo error: stress harness build failed.

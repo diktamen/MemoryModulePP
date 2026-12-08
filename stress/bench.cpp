@@ -28,6 +28,8 @@ std::atomic<long long> g_unloads{ 0 };
 std::atomic<long long> g_loadFailures{ 0 };
 std::atomic<long long> g_unloadFailures{ 0 };
 std::atomic<long long> g_pingFailures{ 0 };
+std::atomic<long long> g_gmhHits{ 0 };
+std::atomic<long long> g_gmhMisses{ 0 };
 std::atomic<long long> g_noiseLoads{ 0 };
 std::atomic<long long> g_integrityChecks{ 0 };
 std::atomic<long long> g_integrityFailures{ 0 };
@@ -138,7 +140,8 @@ static bool WalkAllLists(STRESS_PEB_LDR_DATA* ldr, std::string& detail) {
     __try {
         ok = CheckList(&ldr->InLoadOrderModuleList, "InLoadOrderModuleList", detail) &&
             CheckList(&ldr->InMemoryOrderModuleList, "InMemoryOrderModuleList", detail) &&
-            CheckList(&ldr->InInitializationOrderModuleList, "InInitializationOrderModuleList", detail);
+            CheckList(&ldr->InInitializationOrderModuleList, "InInitializationOrderModuleList", detail) &&
+            CheckHashTable(detail);
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {
         detail = "access violation while walking the loader lists";

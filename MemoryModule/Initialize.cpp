@@ -73,6 +73,60 @@ static __forceinline bool IsModuleUnloaded(PLDR_DATA_TABLE_ENTRY entry) {
 	}
 }
 
+//
+// Where the hash table was found, as an RVA into ntdll, for diagnostics.
+//
+extern "C" __declspec(dllexport) volatile LONG MmpLdrpHashTableRva = 0;
+
+//
+// Every entry already in the candidate table must hash to the bucket it sits in.
+// Called with LdrpModuleDatatableLock held, so the walk sees a stable table.
+//
+static BOOL IsValidLdrpHashTable(PLIST_ENTRY LdrpHashTable) {
+	__try {
+		for (ULONG i = 0; i < LDR_HASH_TABLE_ENTRIES; ++i) {
+			PLIST_ENTRY head = &LdrpHashTable[i], entry = head->Flink;
+
+			while (head != entry) {
+				PLDR_DATA_TABLE_ENTRY current = CONTAINING_RECORD(entry, LDR_DATA_TABLE_ENTRY, LDR_DATA_TABLE_ENTRY::HashLinks);
+
+				if (LdrHashEntry(current->BaseDllName) != i) {
+					return FALSE;
+				}
+
+				entry = entry->Flink;
+			}
+		}
+
+		return TRUE;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		return FALSE;
+	}
+}
+
+static PLIST_ENTRY FindLdrpHashTable() {
+	PLIST_ENTRY head = &NtCurrentPeb()->Ldr->InInitializationOrderModuleList, entry = head->Flink;
+
+	while (head != entry) {
+		PLDR_DATA_TABLE_ENTRY current = CONTAINING_RECORD(entry, LDR_DATA_TABLE_ENTRY, LDR_DATA_TABLE_ENTRY::InInitializationOrderLinks);
+		PLIST_ENTRY hashEntry = &current->HashLinks;
+
+		//
+		// A module alone in its bucket: its HashLinks ring has exactly one member,
+		// so Flink is the bucket head and the bucket index is the module's hash.
+		//
+		if (hashEntry->Flink != hashEntry && hashEntry->Flink->Flink == hashEntry) {
+			PLIST_ENTRY table = &hashEntry->Flink[-(LONG)LdrHashEntry(current->BaseDllName)];
+			if (IsValidLdrpHashTable(table)) return table;
+		}
+
+		entry = entry->Flink;
+	}
+
+	return nullptr;
+}
+
 
 VOID InitializeWindowsVersion() {
 
@@ -396,6 +450,11 @@ NTSTATUS InitializeLockHeld() {
 			pNtdllEntry = RtlFindLdrTableEntryByBaseName(L"ntdll.dll");
 			MmpGlobalDataPtr->MmpBaseAddressIndex->NtdllLdrEntry = pNtdllEntry;
 			MmpGlobalDataPtr->MmpBaseAddressIndex->LdrpModuleBaseAddressIndex = FindLdrpModuleBaseAddressIndex();
+			MmpGlobalDataPtr->MmpLdrEntry->LdrpHashTable = FindLdrpHashTable();
+		}
+
+		if (pNtdllEntry && MmpGlobalDataPtr->MmpLdrEntry->LdrpHashTable) {
+			MmpLdrpHashTableRva = (LONG)((ULONG_PTR)MmpGlobalDataPtr->MmpLdrEntry->LdrpHashTable - (ULONG_PTR)pNtdllEntry->DllBase);
 		}
 
 		if (!pNtdllEntry) {
@@ -411,18 +470,17 @@ NTSTATUS InitializeLockHeld() {
 		MmpGlobalDataPtr->MmpBaseAddressIndex->_RtlRbRemoveNode = GetProcAddress((HMODULE)pNtdllEntry->DllBase, "RtlRbRemoveNode");
 
 		//
-		// LdrpHashTable and LdrpInvertedFunctionTable are no longer located. We
-		// deliberately never write to either -- see the note in
-		// RtlInsertMemoryTableEntry, and MmpRegisterExceptionTable for unwind info
-		// -- so finding them was pure startup cost. The hash table was the more
-		// expensive of the two: validating a candidate re-hashed every entry in
-		// all 32 buckets, and since discovery moved under the datatable lock that
-		// walk was blocking ntdll's own loader while it ran.
+		// LdrpInvertedFunctionTable is no longer located: unwind info goes through
+		// RtlAddFunctionTable (MmpRegisterExceptionTable). Its feature bit stays
+		// defined for ABI but is never set.
 		//
-		// Their feature bits stay defined for ABI but are never set.
+		// LdrpHashTable is located again so that name lookups (GetModuleHandle,
+		// LoadLibrary by name) find memory modules. RtlInsertMemoryTableEntry links
+		// into it under LdrpModuleDatatableLock, the lock ntdll itself holds for it.
 		//
         MmpGlobalDataPtr->MmpFeatures = MEMORY_FEATURE_SUPPORT_VERSION | MEMORY_FEATURE_LDRP_HEAP | MEMORY_FEATURE_LDRP_HANDLE_TLS_DATA | MEMORY_FEATURE_LDRP_RELEASE_TLS_ENTRY;
         if (MmpGlobalDataPtr->MmpBaseAddressIndex->LdrpModuleBaseAddressIndex)MmpGlobalDataPtr->MmpFeatures |= MEMORY_FEATURE_MODULE_BASEADDRESS_INDEX;
+        if (MmpGlobalDataPtr->MmpLdrEntry->LdrpHashTable)MmpGlobalDataPtr->MmpFeatures |= MEMORY_FEATURE_LDRP_HASH_TABLE;
 
 		MmpGlobalDataPtr->MmpFunctions->_LdrLoadDllMemoryExW = LdrLoadDllMemoryExW;
 		MmpGlobalDataPtr->MmpFunctions->_LdrUnloadDllMemory = LdrUnloadDllMemory;

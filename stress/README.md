@@ -803,6 +803,45 @@ Two traps it defends against, both of which bit during development:
   x64 DLL. The script keys off `VSCMD_ARG_TGT_ARCH` instead, and asserts every
   artifact is x64 before finishing.
 
+### Forced contention (`unlucky.cpp`)
+
+A clean run on a small machine says little: the race may simply not have been
+hit. These switches make the bad interleavings happen on every run instead.
+
+| Switch | What it does | arm64 |
+| --- | --- | --- |
+| `--hold-us <n>` | MemoryModulePP spins `<n>` us inside its own `LdrpModuleDatatableLock` sections, between the splices (`MmpTestHoldUs`). ntdll's loads on the noise threads must queue behind it; reports how many did. | yes |
+| `--stall-ntdll-ms <n>` `--stall-rva <hex>` | Hardware execution breakpoint on each noise thread at the given ntdll RVAs (up to two); the handler sleeps `<n>` ms there. At `LdrpInsertDataTableEntry` / `LdrpRemoveDataTableEntry` ntdll holds the lock, so our loads must wait; reports how many did. | **x64 only** (DR0/DR1 + RF) |
+| `--hash-rva <hex>` | `ntdll!LdrpHashTable`, so the integrity walk also checks all 32 buckets (links, and every entry in the bucket its name hashes to), and the end-of-run check that no `stress_*` module is left in a bucket. Prints whether MemoryModulePP located the same address. | yes |
+| `--name-noise <n>` | Threads that look memory modules up by name while they load and unload: `GetModuleHandle`, and `LoadLibrary` + `FreeLibrary`. | yes |
+| `--name-no-load` | Name lookups with `GetModuleHandle` only. | yes |
+| `--name-call` | Also call into a module found by `LoadLibrary`. **Expected to crash**: the owner's unload is final for a memory module, whatever ntdll's counts say. | yes |
+
+RVAs are per ntdll build and per architecture; take them from the PDB, e.g.
+`cdb -z C:\Windows\System32\ntdll.dll -y srv*C:\symbols*https://msdl.microsoft.com/download/symbols -c "? ntdll!LdrpHashTable - ntdll; ? ntdll!LdrpInsertDataTableEntry - ntdll; ? ntdll!LdrpRemoveDataTableEntry - ntdll; q"`.
+Check first that ntdll really takes `LdrpModuleDatatableLock` around
+`LdrpInsertDataTableEntry` on that build (`uf ntdll!LdrpMapDllWithSectionHandle`).
+A stall outside the lock (`LdrpMinimalMapModule`) is the control: our loads
+should then barely wait.
+
+Measured on Windows 11 build 28000 x64 (ntdll `LdrpHashTable` `0x1C90E0`,
+`LdrpInsertDataTableEntry` `0x1078C4`, `LdrpRemoveDataTableEntry` `0xDAB14`,
+lock `0x1C84B8`), with the `LdrpHashTable` insert and pinned entries:
+
+```
+plain 8+8 x200                              20/20 pass
+ntdll stalled in its lock, 20 ms, 8+4 x100   6/6 pass   ~720/800 of our loads blocked by it
+  control: stall outside the lock                       17/800 blocked
+our side holds 5 ms, 8+4 x100                6/6 pass   248 ntdll loads blocked by it
+name lookups (GMH + LoadLibrary/FreeLibrary) 20/20 pass ~740 GMH and ~250 LoadLibrary hits per run
+all of the above together                    6/6 pass
+--name-call                                  3/3 crash (expected, see above)
+```
+
+Before entries were pinned, `--name-noise 4 --name-no-load` crashed 2 runs in 6
+at `ntdll!LdrpDereferenceModule+0x10`, reading `DdagNode->LoadCount` of an entry
+whose unload had already freed the DdagNode: see `RtlFreeLdrDataTableEntry`.
+
 ### Reading the result
 
 Exit code is the classifier. A run is only clean at 0.

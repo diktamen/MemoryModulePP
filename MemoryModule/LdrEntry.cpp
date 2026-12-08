@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include <cstddef>
 
+static void MmpTestHold();
+
 static NTSTATUS RtlFreeDependencies(_In_ PLDR_DATA_TABLE_ENTRY_WIN10 LdrEntry) {
 	_LDR_DDAG_NODE* DependentDdgeNode = nullptr;
 	PLDR_DATA_TABLE_ENTRY_WIN10 ModuleEntry = nullptr;
@@ -169,7 +171,19 @@ BOOL NTAPI RtlInitializeLdrDataTableEntry(
 		entry->DdagNode->Modules.Flink = &entry->NodeModuleLink;
 		entry->DdagNode->Modules.Blink = &entry->NodeModuleLink;
 		entry->DdagNode->State = LdrModulesReadyToRun;
-		entry->DdagNode->LoadCount = 1;
+		//
+		// Pinned, as far as ntdll is concerned (LDR load count -1). Once the entry
+		// is in LdrpHashTable, ntdll's own name lookups find it: GetModuleHandle
+		// takes a transient reference and drops it through LdrpDereferenceModule,
+		// LoadLibrary by name raises the load count and FreeLibrary lowers it. On
+		// an unpinned entry that last drop runs ntdll's own teardown
+		// (LdrpUnmapModule, LdrpDestroyNode) on a module ntdll never mapped. All
+		// of LdrpIncrementModuleLoadCount, LdrpDecrementNodeLoadCountLockHeld and
+		// LdrpDereferenceModule return early on -1, so pinned, ntdll never
+		// counts, dereferences or tears down our entries; MemoryModulePP's own
+		// reference count (dwReferenceCount) alone decides when it unloads.
+		//
+		entry->DdagNode->LoadCount = 0xFFFFFFFF;
 		if (IsWin8) ((_LDR_DDAG_NODE_WIN8*)(entry->DdagNode))->ReferenceCount = 1;
 		entry->ImageDll = entry->LoadNotificationsSent = entry->EntryProcessed =
 			entry->InLegacyLists = true;
@@ -308,11 +322,14 @@ BOOL NTAPI RtlFreeLdrDataTableEntry(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry) {
 			MmpDatatableLockGuard databaseLock;
 
 			RemoveEntryList(&LdrEntry->InLoadOrderLinks);
+			MmpTestHold();
 			RemoveEntryList(&LdrEntry->InMemoryOrderLinks);
 			RemoveEntryList(&LdrEntry->InInitializationOrderLinks);
+			RemoveEntryList(&LdrEntry->HashLinks);
 			InitializeListHead(&LdrEntry->InLoadOrderLinks);
 			InitializeListHead(&LdrEntry->InMemoryOrderLinks);
 			InitializeListHead(&LdrEntry->InInitializationOrderLinks);
+			InitializeListHead(&LdrEntry->HashLinks);
 
 			//
 			// Only if the node is actually in the tree. Removing one that never
@@ -324,8 +341,21 @@ BOOL NTAPI RtlFreeLdrDataTableEntry(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry) {
 		}
 
 		RtlFreeDependencies(entry);
-		RtlFreeHeap(heap, 0, entry->DdagNode);
-		entry->DdagNode = nullptr;
+
+		//
+		// The entry is unreachable now, but not yet unreferenced: an ntdll lookup
+		// that found it in LdrpHashTable before the unlink above has released
+		// the lock and will still call LdrpDereferenceModule on it, which reads
+		// DdagNode->LoadCount. Freeing DdagNode (or the entry) here is what
+		// crashed ntdll at LdrpDereferenceModule+0x10 under the stress harness's
+		// name-lookup threads. ntdll keeps no count of such in-flight lookups
+		// that we could wait on, so the entry, its DdagNode and its names are
+		// left allocated, still marked pinned, and a late dereference is a
+		// harmless no-op. That leaks a few hundred bytes per unloaded memory
+		// module; the image itself is still released by the caller.
+		//
+		entry->DdagNode->State = LdrModulesUnloaded;
+		return TRUE;
 	}
 	case WINDOWS_VERSION::win7:
 	case WINDOWS_VERSION::vista: {
@@ -349,12 +379,9 @@ BOOL NTAPI RtlFreeLdrDataTableEntry(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry) {
 		RemoveEntryList(&LdrEntry->InInitializationOrderLinks);
 
 		//
-		// No HashLinks unlink: RtlInsertMemoryTableEntry() never put this entry
-		// in LdrpHashTable, and the node is self-referential, so there is
-		// nothing to remove. This pairing is what was measured clean; a variant
-		// that kept the unlink here scored worse, and rather than argue that a
-		// no-op cannot matter, this matches the configuration the numbers came
-		// from.
+		// No HashLinks unlink here: on the versions that reach this through the
+		// fall-through above it was already unlinked under the datatable lock and
+		// reset to self-referential.
 		//
 		RtlFreeHeap(heap, 0, LdrEntry);
 		return TRUE;
@@ -394,58 +421,63 @@ NTSTATUS NTAPI RtlGetReferenceCount(
 	return STATUS_SUCCESS;
 }
 
+//
+// Test hook for the stress harness's forced-contention mode: when non-zero, the
+// datatable-lock sections below spin this many microseconds between splices,
+// so that ntdll's own loader is certain to contend with them. Zero in normal
+// use, which costs one load of a global.
+//
+extern "C" __declspec(dllexport) volatile LONG MmpTestHoldUs = 0;
+
+static void MmpTestHold() {
+	LONG us = MmpTestHoldUs;
+	if (us <= 0) return;
+	LARGE_INTEGER freq, start, now;
+	QueryPerformanceFrequency(&freq);
+	QueryPerformanceCounter(&start);
+	do {
+		YieldProcessor();
+		QueryPerformanceCounter(&now);
+	} while ((now.QuadPart - start.QuadPart) * 1000000 / freq.QuadPart < us);
+}
+
 VOID NTAPI RtlInsertMemoryTableEntry(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry) {
 	PPEB_LDR_DATA PebData = NtCurrentPeb()->Ldr;
 
 	//
-	// Deliberately not inserted into LdrpHashTable.
-	//
-	// That table is ntdll's own name-lookup index, and publishing a fabricated
-	// entry in it is what corrupted ntdll's loader database: under load, ntdll
-	// raised FAST_FAIL_CORRUPT_LIST_ENTRY from inside
-	// LdrpInsertDataTableEntry() on an unrelated thread doing an ordinary
-	// LoadLibrary. Removing just this one insert takes the stress harness from
-	// 4/5 to 6/6 at 8 loader threads plus 8 noise, and from 3/4 to 4/4 at 24
-	// plus 12, with nothing else changed. The bucket index is not the problem --
-	// it is masked to the table size and MmInitialize() validates that every
-	// existing entry hashes to its own bucket -- so what we cannot honour is
-	// some other invariant ntdll maintains over this structure, the same
-	// situation as LdrpInvertedFunctionTable before RtlAddFunctionTable
-	// replaced it.
-	//
-	// The links are self-initialised instead of left zeroed, so that if any
-	// ntdll path ever does unlink this entry, RemoveEntryList() on a
-	// self-referential node is a harmless no-op rather than a null dereference.
-	//
-	// What this costs: ntdll's name-based lookups no longer find memory
-	// modules, so GetModuleHandle(L"name.dll") returns null for one and
-	// LoadLibrary by that name will not resolve to it. What still works, and is
-	// what callers actually use: GetProcAddress on the returned handle, which
-	// goes through the base address index rather than this table, and this
-	// library's own duplicate-module detection, which walks
-	// InLoadOrderModuleList directly. The stress harness calls GetProcAddress
-	// and invokes the result on every single load and reports no failures.
+	// The links are self-initialised, so that unlinking an entry that never made
+	// it into a bucket (no LdrpHashTable located) is a harmless no-op.
 	//
 	LdrEntry->HashLinks.Flink = &LdrEntry->HashLinks;
 	LdrEntry->HashLinks.Blink = &LdrEntry->HashLinks;
 
+	PLIST_ENTRY LdrpHashTable = MmpGlobalDataPtr->MmpLdrEntry->LdrpHashTable;
+
 	//
-	// These three lists are guarded by ntdll!LdrpModuleDatatableLock, not by the
-	// loader lock. Splicing them under the loader lock alone is what produced
-	// FAST_FAIL_CORRUPT_LIST_ENTRY inside ntdll's own LdrpInsertDataTableEntry:
+	// The three module lists and LdrpHashTable are all guarded by
+	// ntdll!LdrpModuleDatatableLock, not by the loader lock: ntdll's own
+	// LdrpInsertDataTableEntry splices the bucket and the two order lists inside
+	// one exclusive hold of it. Splicing under the loader lock alone is what
+	// produced FAST_FAIL_CORRUPT_LIST_ENTRY inside LdrpInsertDataTableEntry --
 	// two concurrent tail inserts lose one update and leave
-	// head->Blink->Flink != head, which is exactly what ntdll validates.
+	// head->Blink->Flink != head. The hash insert was once dropped for that
+	// failure, before the wrong lock was found to be the cause; it is back, under
+	// the right lock, so that GetModuleHandle and LoadLibrary by name find the
+	// module.
 	//
-	// The section is deliberately just the three splices. The lock is an SRW
-	// lock and therefore not recursive, so nothing that can re-enter the loader
-	// may run inside it.
+	// The section is deliberately just the splices. The lock is an SRW lock and
+	// therefore not recursive, so nothing that can re-enter the loader may run
+	// inside it.
 	//
 	MmpDatatableLockGuard databaseLock;
 
-	/* Insert into other lists */
 	InsertTailList(&PebData->InLoadOrderModuleList, &LdrEntry->InLoadOrderLinks);
+	MmpTestHold();
 	InsertTailList(&PebData->InMemoryOrderModuleList, &LdrEntry->InMemoryOrderLinks);
 	InsertTailList(&PebData->InInitializationOrderModuleList, &LdrEntry->InInitializationOrderLinks);
+	if (LdrpHashTable) {
+		InsertTailList(&LdrpHashTable[LdrHashEntry(LdrEntry->BaseDllName)], &LdrEntry->HashLinks);
+	}
 }
 
 PLDR_DATA_TABLE_ENTRY NTAPI RtlFindLdrTableEntryByHandle(_In_ PVOID BaseAddress) {
