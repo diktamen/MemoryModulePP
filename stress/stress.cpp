@@ -49,6 +49,12 @@ static void Usage() {
         "                     (single-variable control; everything else identical)\n"
         "  --no-ift           load with LOAD_FLAGS_NOT_ADD_INVERTED_FUNCTION\n"
         "  --force-seh        use the SEH ping even under --no-ift\n"
+        "  forced contention (see unlucky.cpp):\n"
+        "  --hold-us <n>        spin <n> us inside MemoryModulePP's datatable-lock sections\n"
+        "  --stall-ntdll-ms <n> stall noise threads <n> ms inside ntdll's locked section\n"
+        "  --stall-rva <hex>    ntdll RVA to stall at (up to two; LdrpInsertDataTableEntry)\n"
+        "  --hash-rva <hex>     ntdll!LdrpHashTable RVA: integrity walk covers the buckets\n"
+        "  --name-noise <n>     threads doing GetModuleHandle/LoadLibrary by memory-module name\n"
     );
 }
 
@@ -75,6 +81,13 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--prewarm")) prewarm = true;
         else if (!strcmp(argv[i], "--no-ift")) g_skipInvertedTable = true;
         else if (!strcmp(argv[i], "--force-seh")) g_forceSeh = true;
+        else if (!strcmp(argv[i], "--hold-us")) g_holdUs = atoi(next("--hold-us"));
+        else if (!strcmp(argv[i], "--stall-ntdll-ms")) g_stallMs = atoi(next("--stall-ntdll-ms"));
+        else if (!strcmp(argv[i], "--stall-rva") && g_stallRvaCount < 2) g_stallRvas[g_stallRvaCount++] = strtoul(next("--stall-rva"), nullptr, 16);
+        else if (!strcmp(argv[i], "--hash-rva")) g_hashRva = strtoul(next("--hash-rva"), nullptr, 16);
+        else if (!strcmp(argv[i], "--name-noise")) g_nameNoise = atoi(next("--name-noise"));
+        else if (!strcmp(argv[i], "--name-no-load")) g_nameNoLoad = true;
+        else if (!strcmp(argv[i], "--name-call")) g_nameCall = true;
         else { Usage(); return 2; }
     }
 
@@ -308,6 +321,7 @@ int main(int argc, char** argv) {
     // diff between the two blocks is what initialization actually did.
     //
     ReportDiagnostics(mm, "post-init");
+    if (!UnluckySetup(mm)) return 2;
     printf("\n");
 
     std::string detail;
@@ -331,6 +345,8 @@ int main(int argc, char** argv) {
 
     std::vector<std::thread> noisers;
     for (int i = 0; i < noise; ++i) noisers.emplace_back(NoiseThread, i);
+    const char* namePing = (g_skipInvertedTable && !g_forceSeh) ? "StressPingNoSeh" : "StressPing";
+    for (int i = 0; i < g_nameNoise; ++i) noisers.emplace_back(NameNoiseThread, i, threads, namePing);
 
     //
     // Poll the loader lists while the workers hammer, so corruption is attributed
@@ -368,6 +384,10 @@ int main(int argc, char** argv) {
     if (!CheckLoaderIntegrity(detail)) {
         fprintf(stderr, "final loader list check failed: %s\n", detail.c_str());
     }
+    if (!g_native && !CheckNoLeftovers(detail)) {
+        fprintf(stderr, "leftover check failed: %s\n", detail.c_str());
+        g_integrityFailures.fetch_add(1);
+    }
 
     printf("\nresults after %llu ms\n", elapsed);
     printf("  memory loads      : %lld\n", g_loads.load());
@@ -379,6 +399,8 @@ int main(int argc, char** argv) {
     printf("  unload failures   : %lld\n", g_unloadFailures.load());
     printf("  ping failures     : %lld\n", g_pingFailures.load());
     printf("  integrity failures: %lld\n", g_integrityFailures.load());
+    printf("  GetModuleHandle   : %lld found, %lld missed\n", g_gmhHits.load(), g_gmhMisses.load());
+    PrintUnluckyResults();
 
     //
     // Read the loader lock failure counter out of the DLL under test. Anything

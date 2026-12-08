@@ -40,9 +40,13 @@ void LoaderThread(int index, PVOID image, bool distinctNames, int iterations) {
         // the comparison single-variable.
         //
         size_t slot = (distinctNames && (size_t)index < g_nativePaths.size()) ? (size_t)index : 0;
+        long long t0 = NowUs();
         HMODULE mod = g_native
             ? LoadLibraryW(g_nativePaths[slot].c_str())
             : g_loadMemory(image, 0, baseName.c_str(), fullName.c_str(), flags);
+        long long took = NowUs() - t0;
+        UpdateMax(g_maxLoadUs, took);
+        if (g_stallMs && took > g_stallMs * 500LL) g_blockedLoads.fetch_add(1);
         if (!mod) {
             g_loadFailures.fetch_add(1);
             continue;
@@ -54,6 +58,15 @@ void LoaderThread(int index, PVOID image, bool distinctNames, int iterations) {
         // published in the loader lists but this thread has not unloaded it yet.
         //
         if (coin(rng) < 3) SwitchToThread(); else Sleep(shortSleep(rng));
+
+        //
+        // Name lookup through ntdll's LdrpHashTable. Informational: it is not
+        // counted as a failure, so a build without the hash insert still passes.
+        //
+        if (!g_native) {
+            if (GetModuleHandleW(baseName.c_str()) == mod) g_gmhHits.fetch_add(1);
+            else g_gmhMisses.fetch_add(1);
+        }
 
         PFN_StressPing ping = (PFN_StressPing)GetProcAddress(mod, pingExport);
         if (!ping) {
@@ -88,8 +101,14 @@ void NoiseThread(int index) {
     std::uniform_int_distribution<int> pick(0, kCount - 1);
     std::uniform_int_distribution<int> nap(0, 5);
 
+    ArmStallBreakpoints();
+
     while (!g_stop.load()) {
+        long long t0 = NowUs();
         HMODULE h = LoadLibraryW(kModules[pick(rng)]);
+        long long took = NowUs() - t0;
+        if (!g_stallMs) UpdateMax(g_maxNoiseUs, took);
+        if (g_holdUs && !g_stallMs && took > g_holdUs / 2) g_blockedNoise.fetch_add(1);
         if (h) {
             g_noiseLoads.fetch_add(1);
             Sleep(nap(rng));
