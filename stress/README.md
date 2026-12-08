@@ -838,6 +838,21 @@ all of the above together                    6/6 pass
 --name-call                                  3/3 crash (expected, see above)
 ```
 
+The same set on native arm64 (Windows build 26300; `LdrpHashTable` `0x39DE40`,
+`LdrpInsertDataTableEntry` `0xCF9D0`, `LdrpRemoveDataTableEntry` `0xD09A0`, lock
+`0x39DA58`). The ntdll stalls are x64-only, so that half is missing:
+
+```
+plain 8+8 x200                              12/12 pass   (and 46/46 of plain 8+4 x200)
+24+12 x200                                   8/8 pass
+name lookups (GMH + LoadLibrary/FreeLibrary) 12/12 pass ~600-740 GMH and ~250-280 LoadLibrary hits per run
+name lookups, GetModuleHandle only            6/6 pass
+our side holds 5 ms, 8+4 x100                6/6 pass   250-320 ntdll loads blocked by it
+hold + names + hash-bucket walk               6/6 pass   walker and MemoryModulePP agree on 0x39DE40
+--name-call                                  3/3 crash (expected: 2 access violations and 1 stack-cookie
+                                                         fast-fail, all after calling into freed module code)
+```
+
 Before entries were pinned, `--name-noise 4 --name-no-load` crashed 2 runs in 6
 at `ntdll!LdrpDereferenceModule+0x10`, reading `DdagNode->LoadCount` of an entry
 whose unload had already freed the DdagNode: see `RtlFreeLdrDataTableEntry`.

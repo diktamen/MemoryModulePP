@@ -56,7 +56,50 @@ The third option is to ship a native ARM64 build, where TLS now works.
 
 ---
 
-## 2. Holding the right lock is necessary, not proven sufficient
+## 2. Newer Windows DLLs expect the loader to initialize their GS cookie
+
+**Status:** open, reproduced on native arm64 (build 26300); not tested on x64.
+
+Loading `C:\Windows\System32\version.dll` (10.0.26100.9818) or `msimg32.dll`
+(26100.9974) from memory terminates the process: `0xC0000409`, subcode
+`0x6 FAST_FAIL_GS_COOKIE_INIT`, raised in the mapped module itself:
+
+```
+msimg32!_security_init_cookie+0x2c
+msimg32!DllMainCRTStartupForGS2+0x18
+msimg32!DllInitialize+0x24
+MemoryModulearm!LdrpCallInitializers+0x3c
+MemoryModulearm!LdrLoadDllMemoryExW+0x6fc
+```
+
+`winmm.dll` (26100.1, older CRT) loads fine. The `ReleaseDll` build and the
+`_LIB` build behave the same, so it is not a configuration difference.
+
+The newer CRT does not initialize the cookie at all; it only validates what the
+loader wrote. Disassembled, `_security_init_cookie` is: cookie 0 → fail-fast;
+cookie == `0x00002B992DDFA232` (the default) → fail-fast; otherwise set the
+complement and return. The cookie's address is the load-config directory's
+`SecurityCookie` field (`msimg32` `+0xA000`, `version` `+0x11040`), and in the
+file that location still holds the default. So on these images ntdll's own load
+path writes the cookie through the load-config pointer before it calls the entry
+point, and `LdrpCallInitializers` calls the entry point without that step.
+
+**Consequence:** any image of this kind fast-fails when loaded from memory:
+Windows components from newer servicing builds, and presumably anything built
+with the matching CRT. Images built with the classic CRT, which initialize the
+cookie themselves, are unaffected. It is a crash rather than a failed load, and
+it happens before the module's own `DllMain` runs.
+
+**Fix shape:** before running TLS callbacks and the entry point, if the image
+has a load-config directory whose `SecurityCookie` VA is non-zero and the
+relocated location still holds 0 or the default, write a cookie of our own. The
+CRT's check only asks for "not 0, not the default", so the default XOR the image
+base XOR something process-unique is enough; ntdll's exact derivation was not
+reverse-engineined, and nothing in the check depends on it.
+
+---
+
+## 3. Holding the right lock is necessary, not proven sufficient
 
 **Status:** open by construction, no known reproducer.
 
@@ -84,7 +127,7 @@ modules.
 
 ---
 
-## 3. Two locators still fail silently when they fail
+## 4. Two locators still fail silently when they fail
 
 **Status:** open by design; the failure direction is deliberate, the silence is
 the problem.
@@ -113,7 +156,7 @@ lock under ARM64EC. Do not add them back.
 
 ---
 
-## 4. The base-address index is accepted without validation
+## 5. The base-address index is accepted without validation
 
 **Status:** open. The race that made it flaky is fixed; the weak acceptance is
 not.
@@ -135,7 +178,7 @@ and the features line is the only thing that says why.
 
 ---
 
-## 5. Teardown still proceeds without the loader lock
+## 6. Teardown still proceeds without the loader lock
 
 **Status:** open, never observed.
 
@@ -151,7 +194,7 @@ proportionate.
 
 ---
 
-## 6. Smaller open items
+## 7. Smaller open items
 
 - **`MmCleanup` unmaps the global data** while other threads may hold live
   pointers into it. Needs a reference-counted or deferred teardown.
