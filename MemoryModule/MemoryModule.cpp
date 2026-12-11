@@ -38,6 +38,14 @@ int MmpSizeOfImageHeadersUnsafe(PVOID BaseAddress) {
 	return sizeOfHeaders;
 }
 
+//
+// What this copy stamps into, and accepts from, a mapped module. Mixed with the
+// build-time namespace so a copy built with one never mistakes another copy's
+// module for its own; see MmpNamespace.h. Without a namespace it is
+// MEMORY_MODULE_SIGNATURE unchanged.
+//
+static constexpr ULONG64 MmpModuleSignature = MEMORY_MODULE_SIGNATURE ^ MmpNamespaceHash(MMPP_NAMESPACE_A);
+
 PMEMORYMODULE WINAPI MapMemoryModuleHandle(HMEMORYMODULE hModule) {
 
 	if (!hModule)return nullptr;
@@ -47,7 +55,7 @@ PMEMORYMODULE WINAPI MapMemoryModuleHandle(HMEMORYMODULE hModule) {
 
 	int sizeOfHeaders = MmpSizeOfImageHeadersUnsafe(hModule);
 	PMEMORYMODULE pModule = (PMEMORYMODULE)((LPBYTE)hModule + sizeOfHeaders);
-	if (pModule->Signature != MEMORY_MODULE_SIGNATURE || pModule->codeBase != (LPBYTE)hModule)return nullptr;
+	if (pModule->Signature != MmpModuleSignature || pModule->codeBase != (LPBYTE)hModule)return nullptr;
 	return pModule;
 }
 
@@ -77,7 +85,7 @@ NTSTATUS MmpInitializeStructure(DWORD ImageFileSize, LPCVOID ImageFileBuffer, PI
 	RtlZeroMemory(hMemoryModule, sizeof(MEMORYMODULE));
 	hMemoryModule->codeBase = (PBYTE)ImageHeaders->OptionalHeader.ImageBase;
 	hMemoryModule->dwImageFileSize = ImageFileSize;
-	hMemoryModule->Signature = MEMORY_MODULE_SIGNATURE;
+	hMemoryModule->Signature = MmpModuleSignature;
 	hMemoryModule->SizeofHeaders = ImageHeaders->OptionalHeader.SizeOfHeaders;
 	hMemoryModule->lpReserved = (LPVOID)ImageFileBuffer;
 	hMemoryModule->dwReferenceCount = 1;

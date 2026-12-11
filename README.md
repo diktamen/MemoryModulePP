@@ -13,6 +13,8 @@ MemoryModulePP, used to load a DLL from memory. MemoryModulePP is compatible wit
   - Support Thread Local Storage<br/>
     *TLS is handled by ntdll's own `LdrpHandleTlsData` / `LdrpReleaseTlsEntry`, located at runtime (MmpLdrpTls.cpp, NtdllTls.cpp). The library's own reimplementation (`MMPP_USE_TLS=1`, MmpTls.cpp) has been removed.*
   - DllMain can receive four types of notifications
+  - Several copies can live in one process<br/>
+    *Copies of the library find each other through a named section and share state, statically linked or not. Build with ```MMPP_NAMESPACE=Name``` (```/p:MmppNamespace=Name``` for the project, which defaults to ```Dikta```) to keep a copy private to builds with the same name; see MmpNamespace.h. ```stress\twocopy.cpp``` runs two copies side by side.*
   - Support forward export
   - Support ```SetUnhandledExceptionFilter()```
 

@@ -160,6 +160,33 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo === building two-copy namespace check ===
+rem
+rem A second build of the library under a different MMPP_NAMESPACE, and a
+rem harness that runs it beside the first in one process. The default build's
+rem namespace comes from the project; this one only has to differ from it.
+rem Same unquoted OutDir/IntDir rule as above.
+rem
+msbuild "%ROOT%\MemoryModule\MemoryModule.vcxproj" /t:Build ^
+    /p:Configuration=ReleaseDll /p:Platform=%MSBUILD_PLATFORM% ^
+    /p:SolutionDir=%ROOT%\ ^
+    /p:OutDir=%OUT%\ns-other\ ^
+    /p:IntDir=%OUT%\ns-other\obj\ ^
+    /p:MmppNamespace=StressOther ^
+    /v:minimal /nologo
+if errorlevel 1 (
+    echo error: namespaced MemoryModule build failed.
+    exit /b 1
+)
+cl /nologo /std:c++17 /O2 /MT /EHsc ^
+    /Fo"%OUT%\twocopy.obj" /Fd"%OUT%\twocopy.pdb" ^
+    "%~dp0twocopy.cpp" ^
+    /link /OUT:"%OUT%\twocopy.exe"
+if errorlevel 1 (
+    echo error: twocopy build failed.
+    exit /b 1
+)
+
 echo === building nativetls control ===
 rem
 rem Control for the TLS wrong-answer defect: loads the same payload with the

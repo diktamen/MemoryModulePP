@@ -11,6 +11,9 @@
 // offsetof()
 #include <cstddef>
 
+//build-time namespace that keeps this copy apart from others in the process
+#include "MmpNamespace.h"
+
 //memory module base support
 #include "MemoryModule.h"
 

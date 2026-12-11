@@ -255,14 +255,14 @@ NTSTATUS MmpAllocateGlobalData() {
 	if (NtCurrentPeb()->SessionId == 0) {
 		swprintf_s(
 			buffer,
-			L"\\BaseNamedObjects\\MMPP*%p",
+			L"\\BaseNamedObjects\\MMPP" MMPP_NAMESPACE_W L"*%p",
 			(PVOID)(~(ULONG_PTR)teb->ClientId.UniqueProcess ^ (ULONG_PTR)teb->ProcessEnvironmentBlock->ProcessHeap)
 		);
 	}
 	else {
 		swprintf_s(
 			buffer,
-			L"\\Sessions\\%d\\BaseNamedObjects\\MMPP*%p",
+			L"\\Sessions\\%d\\BaseNamedObjects\\MMPP" MMPP_NAMESPACE_W L"*%p",
 			NtCurrentPeb()->SessionId,
 			(PVOID)(~(ULONG_PTR)teb->ClientId.UniqueProcess ^ (ULONG_PTR)teb->ProcessEnvironmentBlock->ProcessHeap)
 		);

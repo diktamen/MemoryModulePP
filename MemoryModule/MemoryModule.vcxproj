@@ -102,6 +102,7 @@
     <ClInclude Include="LoaderPrivate.h" />
     <ClInclude Include="MemoryModule.h" />
     <ClInclude Include="MmpGlobalData.h" />
+    <ClInclude Include="MmpNamespace.h" />
     <ClInclude Include="MmpTls.h" />
     <ClInclude Include="Loader.h" />
     <ClInclude Include="BaseAddressIndex.h" />
@@ -433,6 +434,21 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <ModuleDefinitionFile>MemoryModulePP.def</ModuleDefinitionFile>
     </Link>
+  </ItemDefinitionGroup>
+  <!--
+    Build-time namespace for this copy of the library; see MmpNamespace.h. A
+    copy shares its global data only with copies built with the same namespace,
+    so the DLLs this project ships stay apart from any other MemoryModulePP in
+    the process. Override with /p:MmppNamespace=Name, or /p:MmppNamespace=None
+    for the stock, unnamespaced build.
+  -->
+  <PropertyGroup>
+    <MmppNamespace Condition="'$(MmppNamespace)'==''">Dikta</MmppNamespace>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(MmppNamespace)'!='None'">
+    <ClCompile>
+      <PreprocessorDefinitions>MMPP_NAMESPACE=$(MmppNamespace);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

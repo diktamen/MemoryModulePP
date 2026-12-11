@@ -89,6 +89,9 @@
     <ClInclude Include="Utils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="MmpNamespace.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="MmpTls.h">
       <Filter>Header Files</Filter>
     </ClInclude>
