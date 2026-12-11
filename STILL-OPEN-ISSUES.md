@@ -190,6 +190,38 @@ proportionate.
 
 ---
 
+## 6a. Imports are resolved with the loader lock held
+
+`LdrLoadDllMemoryExW` takes the loader lock and keeps it across
+`MemoryLoadLibrary` and import resolution, and import resolution calls
+`LoadLibraryA` for every DLL the module imports.
+
+ntdll's own order is *load owner* first, loader lock second: a thread in
+`LoadLibrary` or `FreeLibrary` first becomes the process's single load owner
+(`LdrpDrainWorkQueue`) and only then takes the loader lock to run `DllMain`s. A
+`LoadLibrary` of a DLL that is **not yet loaded**, made while already holding the
+loader lock from outside a `DllMain`, takes them in the opposite order. If
+another thread is the load owner at that moment and needs the loader lock,
+neither moves again.
+
+A DLL that is already loaded goes through ntdll's fast path and never becomes
+load owner, which is why the stress payload -- static CRT, imports only
+`kernel32` -- has never met this.
+
+One instance of it was real and is fixed: unnamed modules got their made-up
+names from `std::random_device`, whose first use has the CRT load a system DLL,
+under the lock. Ten copies of the library initializing together
+(`stress\manycopy.cpp`) deadlocked on it on the first run, on both
+architectures; one copy's lock probe was the load owner. See the comment on
+`MmpMakeNameValue` in `Utils.cpp`.
+
+**What is still open** is the general case: a memory-loaded module whose
+imports include a DLL nobody has loaded yet, racing an ordinary `LoadLibrary` or
+`FreeLibrary` on another thread. Not reproduced. The fix would be to load the
+imports before taking the loader lock and only bind them under it.
+
+---
+
 ## 7. Smaller open items
 
 - **`MmCleanup` unmaps the global data** while other threads may hold live

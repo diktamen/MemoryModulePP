@@ -1,6 +1,43 @@
 #include "stdafx.h"
-#include <random>
+#include <cwchar>
 #pragma comment(lib,"ntdll.lib")
+
+//
+// A 64-bit value for the made-up names of modules loaded without one. It has to
+// be unlikely to repeat, not unpredictable.
+//
+// This was std::random_device, and that was a deadlock. Its first use makes the
+// CRT LoadLibrary the DLL behind RtlGenRandom, and the names are made up inside
+// LdrMapDllMemory, with the loader lock held. A LoadLibrary of something not yet
+// loaded has to become ntdll's load owner first, and ntdll's own order is load
+// owner, then loader lock: a thread that is mid-LoadLibrary or mid-FreeLibrary
+// anywhere else in the process owns the first and is waiting for the second,
+// which we hold. Neither moves again. It needed that other thread to be in the
+// window during the very first unnamed load, so one copy of the library rarely
+// met it; ten copies initializing at once (stress\manycopy.cpp) met it on the
+// first run, because every copy has its own CRT and so its own first use.
+//
+// So: nothing here may load anything. A per-copy counter keeps values distinct
+// within a copy; the counter's own address, the thread and the performance
+// counter keep them apart between copies and between runs; the mixing is the
+// splitmix64 finalizer.
+//
+static ULONG64 MmpMakeNameValue() {
+	static volatile LONG64 counter = 0;
+	LARGE_INTEGER now{};
+	RtlQueryPerformanceCounter(&now);
+
+	ULONG64 x = (ULONG64)InterlockedIncrement64(&counter) * 0x9E3779B97F4A7C15ull;
+	x ^= (ULONG64)now.QuadPart;
+	x ^= (ULONG64)(ULONG_PTR)&counter << 17;
+	x ^= (ULONG64)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread << 40;
+	x ^= (ULONG64)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess;
+
+	x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ull;
+	x ^= x >> 27; x *= 0x94D049BB133111EBull;
+	x ^= x >> 31;
+	return x;
+}
 
 NTSTATUS NTAPI RtlResolveDllNameUnicodeString(
 	_In_opt_ PCWSTR DllName,
@@ -8,7 +45,6 @@ NTSTATUS NTAPI RtlResolveDllNameUnicodeString(
 	_Out_ PUNICODE_STRING BaseDllName,
 	_Out_ PUNICODE_STRING FullDllName) {
 
-	std::random_device random;
 	HANDLE heap = NtCurrentPeb()->ProcessHeap;
 	NTSTATUS status = STATUS_SUCCESS;
 	size_t length;
@@ -53,7 +89,7 @@ NTSTATUS NTAPI RtlResolveDllNameUnicodeString(
 				break;
 			}
 
-			swprintf_s(BaseDllName->Buffer, BaseDllName->MaximumLength / sizeof(WCHAR), L"%016llX.DLL", ((ULONG64)random() << 32) | random());
+			swprintf_s(BaseDllName->Buffer, BaseDllName->MaximumLength / sizeof(WCHAR), L"%016llX.DLL", MmpMakeNameValue());
 		}
 
 		if (DllFullName && *DllFullName) {
@@ -97,7 +133,7 @@ NTSTATUS NTAPI RtlResolveDllNameUnicodeString(
 				break;
 			}
 
-			swprintf_s(FullDllName->Buffer, FullDllName->MaximumLength / sizeof(WCHAR), L"%016llX\\%s", ((ULONG64)random() << 32) | random(), BaseDllName->Buffer);
+			swprintf_s(FullDllName->Buffer, FullDllName->MaximumLength / sizeof(WCHAR), L"%016llX\\%s", MmpMakeNameValue(), BaseDllName->Buffer);
 		}
 
 	} while (false);
