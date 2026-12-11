@@ -39,9 +39,7 @@
     <ClCompile Include="Initialize.cpp" />
     <ClCompile Include="LoadDllMemoryApi.cpp" />
     <ClCompile Include="MemoryModule.cpp" />
-    <ClCompile Include="MmpTlsFiber.cpp" />
     <ClCompile Include="MmpLdrpTls.cpp" />
-    <ClCompile Include="MmpTls.cpp" />
     <ClCompile Include="Loader.cpp" />
     <ClCompile Include="InvertedFunctionTable.cpp" />
     <ClCompile Include="LdrEntry.cpp" />
@@ -103,7 +101,6 @@
     <ClInclude Include="LoadDllMemoryApi.h" />
     <ClInclude Include="LoaderPrivate.h" />
     <ClInclude Include="MemoryModule.h" />
-    <ClInclude Include="MmpTlsFiber.h" />
     <ClInclude Include="MmpGlobalData.h" />
     <ClInclude Include="MmpTls.h" />
     <ClInclude Include="Loader.h" />
@@ -114,7 +111,6 @@
     <ClInclude Include="arm64ec_thunk.h" />
     <ClInclude Include="InvertedFunctionTable.h" />
     <ClInclude Include="LdrEntry.h" />
-    <ClInclude Include="MmpTlsp.h" />
     <ClInclude Include="ReflectiveDLLInjection.h" />
     <ClInclude Include="ReflectiveLoader.h" />
     <ClInclude Include="stdafx.h" />

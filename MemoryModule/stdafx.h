@@ -8,13 +8,6 @@
 #include <ntstatus.h>
 #endif
 
-//
-// Determine whether to use MmpTls(1) or LdrpTls(0)
-//
-#ifndef MMPP_USE_TLS
-#define MMPP_USE_TLS 0
-#endif
-
 // offsetof()
 #include <cstddef>
 

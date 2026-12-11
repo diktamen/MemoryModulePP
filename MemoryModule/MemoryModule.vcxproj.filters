@@ -42,9 +42,6 @@
     <ClCompile Include="InvertedFunctionTable.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="MmpTls.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="LdrEntry.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -62,9 +59,6 @@
     </ClCompile>
     <ClCompile Include="ReflectiveLoader.c">
       <Filter>Source Files\3rdparty\ReflectiveLoader</Filter>
-    </ClCompile>
-    <ClCompile Include="MmpTlsFiber.cpp">
-      <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ImportTable.cpp">
       <Filter>Source Files</Filter>
@@ -201,12 +195,6 @@
       <Filter>Header Files\3rdparty\ReflectiveLoader</Filter>
     </ClInclude>
     <ClInclude Include="LoaderPrivate.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="MmpTlsFiber.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="MmpTlsp.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="ImportTable.h">

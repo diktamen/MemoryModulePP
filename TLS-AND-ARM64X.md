@@ -218,14 +218,12 @@ the cost of modelling three undocumented globals per Windows build.
 
 1. **Ship a native ARM64 build.** TLS works there. Best answer where it is
    available.
-2. **`MMPP_USE_TLS=1`** — the library's own TLS implementation in `MmpTls.cpp`,
-   which needs no ntdll internals and so is immune to this entirely. It is not the
-   default and is not a free lunch: it Detour-patches `RtlUserThreadStart`,
-   `LdrShutdownThread` and `NtSetInformationProcess` **process-wide** and takes
-   over `ThreadLocalStoragePointer`. Inside a JVM that is a compatibility surface
-   against every profiler, APM and AV agent. It compiles cleanly today but will
-   not link: the Detours sources in `3rdparty/Detours` are not in
-   `MemoryModule.vcxproj`.
+2. ~~**`MMPP_USE_TLS=1`**~~ — removed. This was the library's own TLS
+   implementation in `MmpTls.cpp`, which needed no ntdll internals but
+   Detour-patched `RtlUserThreadStart`, `LdrShutdownThread` and
+   `NtSetInformationProcess` process-wide and took over
+   `ThreadLocalStoragePointer`. It and the vendored Detours sources are no longer
+   in the tree.
 3. **Avoid TLS in memory-loaded payloads**, and pass
    `LOAD_FLAGS_NOT_FAIL_IF_HANDLE_TLS`. Without that flag such a load now fails,
    which is the honest outcome.

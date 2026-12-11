@@ -1,8 +1,6 @@
 #include "stdafx.h"
 #include "arm64ec_thunk.h"
 
-#if (!MMPP_USE_TLS)
-
 static bool stdcall;
 static PVOID LdrpHandleTlsData;
 static PVOID LdrpReleaseTlsEntry;
@@ -258,5 +256,3 @@ NTSTATUS NTAPI MmpHandleTlsData(_In_ PLDR_DATA_TABLE_ENTRY lpModuleEntry) {
 		return STATUS_NOT_SUPPORTED;
 	}
 }
-
-#endif

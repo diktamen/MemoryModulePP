@@ -40,19 +40,15 @@ configuration. Loads still succeed if the caller passes
 `LOAD_FLAGS_NOT_FAIL_IF_HANDLE_TLS`; without it they fail, which is the honest
 outcome. `thread_local` in such a module resolves through an unallocated index.
 
-**The available option is `MMPP_USE_TLS=1`** — the library's own TLS
-implementation in `MmpTls.cpp`, which needs no ntdll internals and so is immune
-to the EC problem. It is not the default and should not be enabled casually: it
-Detour-patches `RtlUserThreadStart`, `LdrShutdownThread` and
-`NtSetInformationProcess` **process-wide** and takes over
-`ThreadLocalStoragePointer`. Inside a JVM that is a compatibility surface against
-every profiler, APM and AV agent, and it is the same "reimplement OS behaviour"
-pattern that every durable fix in this project moved away from. It compiles
-cleanly today but **will not link**: the Detours sources in `3rdparty/Detours`
-are not in `MemoryModule.vcxproj`. Enabling it is a deliberate decision with a
-build change and a test campaign attached.
+**`MMPP_USE_TLS=1` is no longer an option.** The library's own TLS
+implementation (`MmpTls.cpp`, with `MmpTlsFiber.cpp` and the vendored Detours it
+needed) has been removed from the tree. It Detour-patched `RtlUserThreadStart`,
+`LdrShutdownThread` and `NtSetInformationProcess` process-wide and took over
+`ThreadLocalStoragePointer`, it did not link, and it was the "reimplement OS
+behaviour" pattern every durable fix in this project moved away from. There is
+one TLS path now: ntdll's, in `MmpLdrpTls.cpp`.
 
-The third option is to ship a native ARM64 build, where TLS now works.
+The other option is to ship a native ARM64 build, where TLS now works.
 
 ---
 

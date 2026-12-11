@@ -11,29 +11,7 @@ MemoryModulePP, used to load a DLL from memory. MemoryModulePP is compatible wit
     > otherwise the exception handler cannot pass the ```RtlIsValidHandler()``` check when an exception occurs
   - Support reference counting
   - Support Thread Local Storage<br/>
-    *There are 2 ways to handle tls: MmpTls and LdrpTls, which you can control via ```MMPP_USE_TLS``` macro in stdafx.h.*<br/><br/>
-    <table>
-        <tr>
-            <th/>
-            <th>MmpTls(MmpTls.cpp)</th>
-            <th>LdrpTls(MmpLdrpTls.cpp)</th>
-        </tr>
-        <tr>
-            <th>Description</th>
-            <td>Implemented by MemoryModulePP</td>
-            <td>Implemented by NTDLL</td>
-        </tr>
-        <tr>
-            <th>Compatibility</th>
-            <td>Medium</td>
-            <td>Low</td>
-        </tr>
-        <tr>
-            <th>Stability</th>
-            <td>Low</td>
-            <td>High</td>
-        </tr>
-    </table>
+    *TLS is handled by ntdll's own `LdrpHandleTlsData` / `LdrpReleaseTlsEntry`, located at runtime (MmpLdrpTls.cpp, NtdllTls.cpp). The library's own reimplementation (`MMPP_USE_TLS=1`, MmpTls.cpp) has been removed.*
   - DllMain can receive four types of notifications
   - Support forward export
   - Support ```SetUnhandledExceptionFilter()```
@@ -50,7 +28,6 @@ MemoryModulePP uses many open source projects and references to work properly:
 
 ## Todos
  - Add support for ReflectionLoader
- - Improve the stability of MmpTls
  - Bug fixes
 
 [ref0]: <https://www.vergiliusproject.com>

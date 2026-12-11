@@ -532,8 +532,8 @@ creating a genuine AB-BA deadlock against any other thread. Same trigger.
   `sizeof(MMP_IAT_DATA)`. Harmless only because the macro is unused.
 - **`RtlProtectMrdata` caches into unsynchronized function-local statics.**
   Benign — concurrent first-callers write the same values — but it is a race.
-- **`MmpTlsFiber.cpp` is dead code** with an uninitialized `CRITICAL_SECTION`;
-  its only initializer lives in the compiled-out `MmpTls.cpp`.
+- ~~**`MmpTlsFiber.cpp` is dead code**~~ — resolved by deletion, together with
+  `MmpTls.cpp` and the `MMPP_USE_TLS` switch that selected them.
 
 ---
 

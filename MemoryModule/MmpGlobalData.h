@@ -19,24 +19,6 @@ typedef struct _MMP_LDR_ENTRY_DATA {
 	PLIST_ENTRY LdrpHashTable;
 }MMP_LDR_ENTRY_DATA, * PMMP_LDR_ENTRY_DATA;
 
-//MmpTls.cpp
-typedef struct _MMP_TLS_DATA {
-	LIST_ENTRY MmpTlsList;
-	RTL_BITMAP MmpTlsBitmap;
-	SRWLOCK MmpTlsListLock;
-	CRITICAL_SECTION MmpTlspLock;
-	LIST_ENTRY MmpThreadLocalStoragePointer;
-	DWORD MmpActiveThreadCount;
-
-	struct {
-		PVOID HookReserved1;
-		PVOID HookReserved2;
-		decltype(&NtSetInformationProcess) OriginNtSetInformationProcess;
-		decltype(&LdrShutdownThread) OriginLdrShutdownThread;
-		decltype(&RtlUserThreadStart) OriginRtlUserThreadStart;
-	}Hooks;
-}MMP_TLS_DATA, * PMMP_TLS_DATA;
-
 typedef struct _MMP_FUNCTIONS {
 	decltype(&LdrLoadDllMemoryExW) _LdrLoadDllMemoryExW;
 	decltype(&LdrUnloadDllMemory) _LdrUnloadDllMemory;
@@ -101,7 +83,14 @@ typedef struct _MMP_GLOBAL_DATA {
 
 	PMMP_LDR_ENTRY_DATA MmpLdrEntry;
 
-	PMMP_TLS_DATA MmpTls;
+	//
+	// Was the pointer to the library's own TLS implementation's state. That
+	// implementation is gone; the slot stays, always null, so the fields after
+	// it keep their offsets. This structure is shared by every MemoryModulePP
+	// instance in the process, and an instance built before the removal reads
+	// BaseAddress and MmpFunctions from here.
+	//
+	PVOID Reserved;
 
 	PVOID BaseAddress;
 
@@ -118,7 +107,6 @@ typedef struct _MMP_GLOBAL_DATA {
 	sizeof(MMP_BASE_ADDRESS_INDEX_DATA) + \
 	sizeof(MMP_INVERTED_FUNCTION_TABLE_DATA) + \
 	sizeof(MMP_LDR_ENTRY_DATA) + \
-	sizeof(MMP_TLS_DATA) + \
 	sizeof(MMP_FUNCTIONS) + \
 	sizeof(MMP_IAT_DATA)\
 )
