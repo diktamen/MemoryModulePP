@@ -51,7 +51,18 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     return TRUE;
 }
 
+#ifdef STRESS_IMPORT_DEP
+//
+// Imported from stressdep.dll (dep.cpp), a DLL nothing else in the process loads.
+// It returns its argument once its DllMain has run.
+//
+extern "C" __declspec(dllimport) int StressDepAdd(int value);
+#endif
+
 extern "C" __declspec(dllexport) int StressPing(int value) {
+#ifdef STRESS_IMPORT_DEP
+    value = StressDepAdd(value);
+#endif
     //
     // Touch TLS and take an exception through an SEH frame, so a module whose
     // inverted function table entry went missing fails here rather than silently

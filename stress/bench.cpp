@@ -162,12 +162,20 @@ bool CheckLoaderIntegrity(std::string& detail) {
     // lock only when testing a DLL that cannot tell us where it is, in which
     // case this check keeps its old, unsound behaviour rather than none at all.
     //
+    // The loader lock is taken as well, and first, which is ntdll's own order.
+    // InInitializationOrderModuleList is the one list of the three that ntdll
+    // edits under the loader lock and not under the datatable lock, so a walk
+    // under the datatable lock alone tears against any ordinary load or unload
+    // that runs initializers. That stayed rare until the payload that imports
+    // stressdep.dll put one of each into every cycle.
+    //
+    if (!getenv("STRESS_INTEGRITY_NO_LOADER_LOCK") &&
+        g_lockLoader && g_lockLoader(0, &disposition, &cookie) >= 0 && disposition == 1) {
+        held = true;
+    }
     if (g_datatableLock && g_acquireShared) {
         g_acquireShared(g_datatableLock);
         sharedHeld = true;
-    }
-    else if (g_lockLoader && g_lockLoader(0, &disposition, &cookie) >= 0 && disposition == 1) {
-        held = true;
     }
 
     bool ok = WalkAllLists(ldr, detail);
@@ -175,7 +183,7 @@ bool CheckLoaderIntegrity(std::string& detail) {
     if (sharedHeld && g_releaseShared) {
         g_releaseShared(g_datatableLock);
     }
-    else if (held && g_unlockLoader) {
+    if (held && g_unlockLoader) {
         g_unlockLoader(0, cookie);
     }
 

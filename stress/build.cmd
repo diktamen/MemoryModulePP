@@ -114,6 +114,31 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo === building payload variant that imports a DLL nobody has loaded ===
+rem
+rem stressdep.dll, and the payload again with one import from it. The ordinary
+rem payload imports only kernel32, so it never makes the library load or unload
+rem a DLL for real; this one does on every cycle. Pass it via --payload, with
+rem noise threads on, to test import handling against ordinary LoadLibrary
+rem traffic. stressdep.dll has to stay next to stress.exe to be found.
+rem
+cl /nologo /O2 /MT /LD ^
+    /Fo"%OUT%\dep.obj" /Fd"%OUT%\dep.pdb" ^
+    "%~dp0dep.cpp" ^
+    /link /OUT:"%OUT%\stressdep.dll" /IMPLIB:"%OUT%\stressdep.lib"
+if errorlevel 1 (
+    echo error: stressdep build failed.
+    exit /b 1
+)
+cl /nologo /std:c++17 /O2 /MT /EHsc /LD /DSTRESS_IMPORT_DEP ^
+    /Fo"%OUT%\payload_dep.obj" /Fd"%OUT%\payload_dep.pdb" ^
+    "%~dp0payload.cpp" "%OUT%\stressdep.lib" ^
+    /link /OUT:"%OUT%\stresspayload_dep.dll" /IMPLIB:"%OUT%\stresspayload_dep.lib"
+if errorlevel 1 (
+    echo error: importing payload build failed.
+    exit /b 1
+)
+
 echo === building stress harness ===
 rem
 rem Several translation units now: stress.cpp is options and orchestration,

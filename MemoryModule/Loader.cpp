@@ -47,6 +47,22 @@ NTSTATUS NTAPI LdrMapDllMemory(
 // requires object unwinding (C2712), and LdrLoadDllMemoryExW below needs an RAII
 // loader lock guard.
 //
+//
+// Import handles to release when the scope ends. Declared ahead of a loader lock
+// guard, it releases them after the lock is dropped, which is the point: see
+// ImportTable.h.
+//
+struct MmpImportHandles {
+	PVOID List = nullptr;
+	DWORD Count = 0;
+
+	MmpImportHandles() = default;
+	~MmpImportHandles() { MemoryReleaseImportHandles(List, Count); }
+
+	MmpImportHandles(const MmpImportHandles&) = delete;
+	MmpImportHandles& operator=(const MmpImportHandles&) = delete;
+};
+
 static NTSTATUS MmpValidateLoadDllMemoryParameters(
 	_Out_ HMEMORYMODULE* BaseAddress,
 	_Out_opt_ PVOID* LdrEntry,
@@ -115,6 +131,13 @@ NTSTATUS NTAPI LdrLoadDllMemoryExW(
 	// The lock is dropped again before the module's own entry points run; see
 	// the Release() calls below.
 	//
+	// The module's imports are loaded first, with nothing held, and kept loaded
+	// until the lock is dropped again: see ImportTable.h. importPins is declared
+	// before the guard so that it is released after it.
+	//
+	MmpImportHandles importPins;
+	MemoryPreloadImports(BufferAddress, &importPins.List, &importPins.Count);
+
 	MmpLoaderLockGuard loaderLock;
 	//
 	// Decline rather than publish unserialized. The guard used to carry on with
@@ -345,6 +368,12 @@ NTSTATUS NTAPI LdrUnloadDllMemory(_In_ HMEMORYMODULE BaseAddress) {
 	// the final unload first, that memory is already released -- reading it
 	// outside the lock is a use after free.
 	//
+	// The DLLs the module imported are released after the lock is dropped, by
+	// this object's destructor: FreeLibrary of a last reference under the loader
+	// lock is the inversion ImportTable.h describes.
+	//
+	MmpImportHandles imports;
+
 	MmpLoaderLockGuard loaderLock;
 	if (loaderLock.Failed()) return STATUS_LOCK_NOT_GRANTED;
 
@@ -385,6 +414,7 @@ NTSTATUS NTAPI LdrUnloadDllMemory(_In_ HMEMORYMODULE BaseAddress) {
 		//Mapping dll failed
 		if (!module->MappedDll) {
 			module->underUnload = true;
+			MemoryDetachImportTable(module, &imports.List, &imports.Count);
 			status = (MemoryFreeLibrary(BaseAddress) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL);
 			break;
 		}
@@ -443,6 +473,7 @@ NTSTATUS NTAPI LdrUnloadDllMemory(_In_ HMEMORYMODULE BaseAddress) {
 			if (!RtlFreeLdrDataTableEntry(CurEntry)) __fastfail(FAST_FAIL_FATAL_APP_EXIT);
 		}
 
+		MemoryDetachImportTable(module, &imports.List, &imports.Count);
 		if (!MemoryFreeLibrary(BaseAddress)) __fastfail(FAST_FAIL_FATAL_APP_EXIT);
 
 	} while (false);

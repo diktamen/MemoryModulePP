@@ -190,35 +190,50 @@ proportionate.
 
 ---
 
-## 6a. Imports are resolved with the loader lock held
+## 6a. Imports and the loader lock -- FIXED
 
 `LdrLoadDllMemoryExW` takes the loader lock and keeps it across
 `MemoryLoadLibrary` and import resolution, and import resolution calls
-`LoadLibraryA` for every DLL the module imports.
+`LoadLibraryA` for every DLL the module imports. `LdrUnloadDllMemory` likewise
+called `FreeLibrary` on each of them under the lock.
 
 ntdll's own order is *load owner* first, loader lock second: a thread in
 `LoadLibrary` or `FreeLibrary` first becomes the process's single load owner
 (`LdrpDrainWorkQueue`) and only then takes the loader lock to run `DllMain`s. A
-`LoadLibrary` of a DLL that is **not yet loaded**, made while already holding the
-loader lock from outside a `DllMain`, takes them in the opposite order. If
-another thread is the load owner at that moment and needs the loader lock,
-neither moves again.
+`LoadLibrary` of a DLL that is **not yet loaded**, or a `FreeLibrary` of a last
+reference, made while already holding the loader lock from outside a `DllMain`,
+takes them in the opposite order. If another thread is the load owner at that
+moment and needs the loader lock, neither moves again.
 
 A DLL that is already loaded goes through ntdll's fast path and never becomes
-load owner, which is why the stress payload -- static CRT, imports only
-`kernel32` -- has never met this.
+load owner, which is why the ordinary stress payload -- static CRT, imports only
+`kernel32` -- never met this.
 
-One instance of it was real and is fixed: unnamed modules got their made-up
-names from `std::random_device`, whose first use has the CRT load a system DLL,
-under the lock. Ten copies of the library initializing together
-(`stress\manycopy.cpp`) deadlocked on it on the first run, on both
-architectures; one copy's lock probe was the load owner. See the comment on
-`MmpMakeNameValue` in `Utils.cpp`.
+Two instances were real:
 
-**What is still open** is the general case: a memory-loaded module whose
-imports include a DLL nobody has loaded yet, racing an ordinary `LoadLibrary` or
-`FreeLibrary` on another thread. Not reproduced. The fix would be to load the
-imports before taking the loader lock and only bind them under it.
+- Unnamed modules got their made-up names from `std::random_device`, whose
+  first use has the CRT load a system DLL, under the lock. Ten copies of the
+  library initializing together (`stress\manycopy.cpp`) deadlocked on it on the
+  first run, on both architectures. See `MmpMakeNameValue` in `Utils.cpp`.
+- The general case: a module that imports a DLL nobody else has loaded.
+  `stresspayload_dep.dll` imports `stressdep.dll`, which nothing else loads, so
+  every cycle is a real load and a real unload of it. With the harness's
+  ordinary noise threads running, the library as it was hung within 60 s on
+  every run on arm64.
+
+The fix is in `ImportTable.h`/`.cpp` and `Loader.cpp`. Before the lock is taken,
+`MemoryPreloadImports` reads the import table out of the image as a file and
+loads each DLL, so the calls made under the lock only add a reference. The
+handles are released after the lock is dropped. On unload the module's import
+handles are detached under the lock and released after it. The resolver list
+lock is no longer held across a provider call made outside the loader lock,
+which would have been the same inversion one lock further in.
+
+Running that payload also showed the harness's own list check to be unsound for
+`InInitializationOrderModuleList`: it walked all three lists under the datatable
+lock only, and ntdll edits that one under the loader lock. It now takes both.
+`STRESS_INTEGRITY_NO_LOADER_LOCK=1` restores the old walk, to show the
+difference.
 
 ---
 
